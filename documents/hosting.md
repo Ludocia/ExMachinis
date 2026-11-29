@@ -609,6 +609,7 @@ To keep the downtime short when moving on purpose:
 | Monthly | Test a restore | [Test your backups](#test-your-backups) |
 | Monthly | Reboot for kernel updates, if one is waiting | `[ -f /var/run/reboot-required ] && sudo reboot` (everything restarts on its own) |
 | Every few updates | Remove old images | `docker image prune -f` |
+| When a page is slow | Which queries take its time (#1100) | Load it with an operator's key: `curl -s -o /dev/null -D - -H 'X-Bot-Key: <key>' https://<domain>/<page> \| grep -i server-timing`. The `Server-Timing` header gives the request's time, its time in the database and number of queries, and its slowest statements as SQL shapes (every value shown as `?` or `N`). No one else's request gets it |
 
 **The game's history keeps itself within a disk budget (#813).** A full disk took the live site down in November 2026 (#811). Since then:
 - **The keeper prunes old history.** Once a real minute, whenever the disk is fuller than `FORGE_HISTORY_BUDGET_PERCENT` (60 since #821; set it in the server's `.env` and run `docker compose up -d app` to change it), the scheduler's keeper deletes the oldest archived events and their observations, after summing each drone's into one row a game day (`drone_days`).

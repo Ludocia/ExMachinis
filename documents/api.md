@@ -497,6 +497,8 @@ The new rules (#635) give players accounts. They are live; a server that has the
 | `GET /account/notices` | your e-mail notice settings, as on the account page: `{notices: {kind: on}, kinds: {kind: what it tells you}}` (404 when the server sends no e-mail) |
 | `POST /account/notices` `{notices: [kinds]}` | turns those notices on and every other off; the answer is as `GET`. 422 for a kind that doesn't exist (the answer lists `kinds`); 409 until your address is verified, or for a pupil's account (its teacher chooses) |
 
+**Where a request's time goes (#1100).** A request to any page or API call that carries a good operator key in `X-Bot-Key` comes back with a `Server-Timing` header: `app;dur=` (the whole request, in milliseconds), `db;dur=…;desc="N queries"` (its time in the database), and `q1`…`q6`, its slowest statements, each with its time and its SQL as a shape (every value shown as `?` or `N`). Nobody else's response has it.
+
 ### Startups (#637)
 
 Startups were called seedlings until #855. The rename went everywhere, with no old names kept: these calls were `/seedlings/...`, and the `seedling` fields of the answers are now `startup`.
