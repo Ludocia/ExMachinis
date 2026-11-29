@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Agent;
+use App\Services\DronePage;
 use App\Services\Provenance;
 use App\Services\Release;
 use App\User;
@@ -272,8 +273,11 @@ class DronePageTest extends TestCase
             'resource' => 2061, 'installed' => 0, 'locked' => 0, 'new_quantity' => 0, 'new_cargo' => 0, 'game_t' => 1000]);
         // Plundered after it died: that haul isn't its last action
         DB::table('actions')->insert(['drone' => $agent->agent_id, 'protocol' => 35, 'multiplier' => 1, 'aborted' => 0]);
-        // It paid for its thinking in fuel (before #544): a power bill
-        DB::table('actions')->insert(['drone' => $agent->agent_id, 'protocol' => 2, 'multiplier' => 1, 'aborted' => 0]);
+        // It paid for its thinking in fuel (before #544): a power bill, and
+        // the fuel event it left (the page finds a drone's actions by its events, #1091)
+        $thought = DB::table('actions')->insertGetId(['drone' => $agent->agent_id, 'protocol' => 2, 'multiplier' => 1, 'aborted' => 0]);
+        DB::table('events')->insert(['event_type' => 2, 'action' => $thought, 'logged' => 1, 'outcome' => 1, 'drone' => $agent->agent_id,
+            'resource' => 2061, 'installed' => 0, 'locked' => 0, 'new_quantity' => 1, 'new_cargo' => 1, 'game_t' => 900]);
         DB::table('agents')->where('agent_id', $agent->agent_id)->update(['wrecked_at' => 2000, 'wreck_cause' => 'fuel',
             'instructions' => 15700000]);
         $this->get('/spacecraft/' . $agent->agent_id)->assertOk()->assertSee('Post-mortem')
@@ -288,5 +292,52 @@ class DronePageTest extends TestCase
         DB::table('company_taxes')->insert(['company_id' => $agent->company_id, 'charged_t' => 2000, 'amount' => 7, 'credits_after' => 0, 'eliminated' => 1]);
         DB::table('agents')->where('agent_id', $agent->agent_id)->update(['wreck_cause' => 'tax']);
         $this->get('/spacecraft/' . $agent->agent_id)->assertSee("couldn&#039;t pay its tax bill", false)->assertSee('it had 7 credits left');
+    }
+
+    /**
+     * A drone's actions are found through its events, which are indexed by
+     * drone (#1091): actions isn't, and the page took 15 to 80 seconds.
+     * Thinking is left out, the archive is read too, another drone's action
+     * isn't its own, and "before" pages back
+     */
+    public function testTheTimelineFindsActionsThroughTheDronesEvents()
+    {
+        $agent = Release::release($this->player('a@example.com'), 'Seeker', self::SCRIPT);
+        $id = (int) $agent->agent_id;
+        $other = (int) DB::table('agents')->where('agent_id', '<>', $id)->value('agent_id');
+        $now = \App\Services\World::gameNow();
+        $act = function (int $drone, int $protocol, int $gameT, string $table = 'events', int $outcome = 1) {
+            $action = DB::table('actions')->insertGetId(['drone' => $drone, 'protocol' => $protocol, 'multiplier' => 1, 'aborted' => 0]);
+            $row = $table === 'events' ? [] : ['id' => (int) DB::table('events')->max('id') + 100000 + $action];
+            DB::table($table)->insert($row + ['event_type' => 2, 'action' => $action, 'logged' => 1, 'outcome' => $outcome, 'drone' => $drone,
+                'resource' => 2061, 'installed' => 0, 'locked' => 0, 'new_quantity' => 1, 'new_cargo' => 1, 'game_t' => $gameT]);
+            return $action;
+        };
+        $old = $act($id, 11100, $now - 40 * 86400, 'events_archive');
+        $mined = $act($id, 11100, $now - 3600);
+        $failed = $act($id, 11100, $now - 1800, 'events', -2);
+        $act($id, 2, $now - 900);   // thinking
+        $act($other, 11100, $now - 600);   // another drone's
+        $pending = $act($id, 11100, $now - 300, 'events', 0);
+
+        $found = array_map(fn ($a) => (int) $a->id, DronePage::recentActions($id, 10, fn ($a) => (int) $a->protocol !== 2));
+        $this->assertSame([$pending, $failed, $mined, $old], $found);
+        $this->assertSame([$failed, $mined], array_map(fn ($a) => (int) $a->id,
+            DronePage::recentActions($id, 2, fn ($a) => (int) $a->protocol !== 2, $pending)));
+        $this->assertSame([$old], array_map(fn ($a) => (int) $a->id,
+            DronePage::recentActions($id, 10, fn ($a) => (int) $a->protocol !== 2, $mined)));
+
+        // Past a batch of events that all share one time, it still reaches older ones
+        $rows = [];
+        $busy = DB::table('actions')->insertGetId(['drone' => $id, 'protocol' => 2, 'multiplier' => 1, 'aborted' => 0]);
+        for ($i = 0; $i < DronePage::ACTION_SCAN_BATCH + 50; $i++) {
+            $rows[] = ['event_type' => 2, 'action' => $busy, 'logged' => 1, 'outcome' => 1, 'drone' => $id, 'resource' => 2061,
+                'installed' => 0, 'locked' => 0, 'new_quantity' => 1, 'new_cargo' => 1, 'game_t' => $now - 60];
+        }
+        DB::table('events')->insert($rows);
+        $this->assertSame([$pending, $failed, $mined, $old], array_map(fn ($a) => (int) $a->id,
+            DronePage::recentActions($id, 10, fn ($a) => (int) $a->protocol !== 2)));
+
+        $this->getJson("/api/v1/drones/$id/timeline")->assertOk()->assertJsonPath('timeline.0.action', $pending);
     }
 }

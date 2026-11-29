@@ -242,9 +242,7 @@ class DronePage
         $timeline = [];
         // Older pages: actions before a given one (#494: 10-15 entries
         // couldn't show where a day's fuel went)
-        $actions = DB::table('actions as a')->where('a.drone', $id)->where('a.protocol', '<>', 2)
-            ->when($before, fn ($q) => $q->where('a.id', '<', $before))
-            ->orderBy('a.id', 'desc')->limit($limit + 5)->get();
+        $actions = self::recentActions($id, $limit + 5, fn ($a) => (int) $a->protocol !== 2, $before);
         foreach ($actions as $action) {
             // From the archive too (#694): an action a month old has its
             // events there
@@ -277,6 +275,87 @@ class DronePage
             }
         }
         return $timeline;
+    }
+
+    /** Events read a batch when looking for a drone's actions, and the most batches a table */
+    public const ACTION_SCAN_BATCH = 500;
+    public const ACTION_SCAN_BATCHES = 40;
+
+    /**
+     * A drone's latest actions that $keep accepts (newest first, at most
+     * $want; before action $before if given), found through its events
+     * (#1091). actions has no index by drone, and with tens of millions of
+     * rows "WHERE drone = ? ORDER BY id DESC" read back through every
+     * drone's actions until it found this one's: 15 to 80 seconds for a
+     * drone page. Its events are indexed by drone, so this reads them
+     * newest first, a batch at a time (the hot table, then the archive),
+     * and looks their actions up by id. An action with no events of its
+     * own is not found, as the timeline skipped those anyway.
+     *
+     * @return object[] rows of actions
+     */
+    public static function recentActions(int $drone, int $want, \Closure $keep, ?int $before = null): array
+    {
+        $upTo = null;
+        if ($before !== null) {
+            $upTo = EventHistory::both(fn ($q) => $q->where('action', $before))->max('game_t');
+            if ($upTo === null) {
+                return [];
+            }
+            $upTo = (int) $upTo;
+        }
+        $seen = [];
+        $found = [];
+        foreach (['events', EventHistory::ARCHIVE] as $table) {
+            $cursor = $upTo;
+            for ($batch = 0; $batch < self::ACTION_SCAN_BATCHES; $batch++) {
+                $rows = self::droneEvents($table, $drone, $cursor, self::ACTION_SCAN_BATCH);
+                $new = [];
+                foreach ($rows as $r) {
+                    $a = (int) $r->action;
+                    if (!isset($seen[$a]) && ($before === null || $a < $before)) {
+                        $seen[$a] = true;
+                        $new[] = $a;
+                    }
+                }
+                if ($new) {
+                    foreach (DB::table('actions')->whereIn('id', $new)->get() as $action) {
+                        if ((int) $action->drone === $drone && $keep($action)) {
+                            $found[(int) $action->id] = $action;
+                        }
+                    }
+                }
+                if (count($rows) < self::ACTION_SCAN_BATCH || count($found) >= $want) {
+                    break;
+                }
+                // Next batch: older events. A batch that all shares one game_t steps past it
+                $last = (int) end($rows)->game_t;
+                $cursor = $cursor !== null && $last >= $cursor ? $cursor - 1 : $last;
+            }
+            if (count($found) >= $want) {
+                break;
+            }
+        }
+        krsort($found);
+        return array_slice(array_values($found), 0, $want);
+    }
+
+    /**
+     * A drone's events that name an action, newest first, at game_t
+     * $upTo or before: [{action, game_t}]. The hot table's index is
+     * (drone, outcome, game_t), so each outcome (done, pending, failed) is
+     * read in game_t order on its own and the three are merged
+     */
+    private static function droneEvents(string $table, int $drone, ?int $upTo, int $limit): array
+    {
+        $bound = $upTo !== null ? ' AND game_t <= ' . $upTo : '';
+        $part = fn (string $index, string $outcome) => "(SELECT action, game_t FROM $table FORCE INDEX ($index) "
+            . "WHERE drone = $drone$outcome AND action IS NOT NULL AND game_t IS NOT NULL$bound ORDER BY game_t DESC LIMIT $limit)";
+        $sql = $table === 'events'
+            ? $part('events_drone_game_t', ' AND outcome = 1') . ' UNION ALL ' . $part('events_drone_game_t', ' AND outcome = 0')
+                . ' UNION ALL ' . $part('events_drone_game_t', ' AND outcome < 0')
+            : $part('archive_drone_game_t', '');
+        return DB::select("SELECT action, game_t FROM ($sql) x ORDER BY game_t DESC LIMIT $limit");
     }
 
     /**
@@ -324,9 +403,13 @@ class DronePage
     public static function deals(int $id, int $limit = 10): array
     {
         $deals = [];
-        $trades = DB::table('trades as t')->join('resources as r', 'r.id', '=', 't.resource')
-            ->where(fn ($q) => $q->where('t.seller', $id)->orWhere('t.buyer', $id))
-            ->orderBy('t.id', 'desc')->limit($limit)->get(['t.seller', 't.buyer', 't.units', 't.credits', 't.tax', 't.game_t', 'r.name']);
+        // Its sales and its purchases apart, each newest first by its own
+        // index: "seller = ? OR buyer = ?" sorted every trade of a station drone (#1091)
+        $side = fn (string $column) => DB::table('trades as t')->join('resources as r', 'r.id', '=', 't.resource')
+            ->where("t.$column", $id)->when($column === 'buyer', fn ($q) => $q->where('t.seller', '<>', $id))
+            ->orderByDesc('t.game_t')->orderByDesc('t.id')->limit($limit)
+            ->get(['t.id', 't.seller', 't.buyer', 't.units', 't.credits', 't.tax', 't.game_t', 'r.name']);
+        $trades = $side('seller')->concat($side('buyer'))->sortByDesc(fn ($t) => [(int) $t->game_t, (int) $t->id])->take($limit);
         foreach ($trades as $t) {
             $sold = (int) $t->seller === $id;
             $other = Agent::where('agent_id', $sold ? $t->buyer : $t->seller)->first();
@@ -353,13 +436,12 @@ class DronePage
         $when = self::when((int) $agent->wrecked_at);
         $id = (int) $agent->agent_id;
 
-        $lastAction = DB::table('actions')->where('drone', $id)->whereNotIn('protocol', [2, self::PLUNDER_HAUL])
-            ->orderBy('id', 'desc')->first();
+        $lastAction = self::recentActions($id, 1, fn ($a) => !in_array((int) $a->protocol, [2, self::PLUNDER_HAUL], true))[0] ?? null;
         $last = $lastAction ? ' Its last action was ' . self::protocolName((int) $lastAction->protocol) . '.' : '';
         switch ($agent->wreck_cause) {
             case 'fuel':
                 // Its thinking burned fuel until #544; since then only actions do
-                $thinkingBurned = DB::table('actions')->where('drone', $id)->where('protocol', 2)->exists();
+                $thinkingBurned = self::recentActions($id, 1, fn ($a) => (int) $a->protocol === 2) !== [];
                 $cause = "It ran out of fuel on $when: it had none left for its next action." . $last;
                 // How much went on thinking: a loop without a wait burned a tank this way (#380)
                 $ran = (int) $agent->instructions;
