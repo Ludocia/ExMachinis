@@ -404,12 +404,16 @@ class DronePage
     {
         $deals = [];
         // Its sales and its purchases apart, each newest first by its own
-        // index: "seller = ? OR buyer = ?" sorted every trade of a station drone (#1091)
-        $side = fn (string $column) => DB::table('trades as t')->join('resources as r', 'r.id', '=', 't.resource')
-            ->where("t.$column", $id)->when($column === 'buyer', fn ($q) => $q->where('t.seller', '<>', $id))
-            ->orderByDesc('t.game_t')->orderByDesc('t.id')->limit($limit)
-            ->get(['t.id', 't.seller', 't.buyer', 't.units', 't.credits', 't.tax', 't.game_t', 'r.name']);
+        // index: "seller = ? OR buyer = ?" sorted every trade of a station
+        // drone (#1091). The resources' names come after: joined in, MySQL
+        // read a station's trades another way, 12 seconds each
+        $side = fn (string $column) => DB::table('trades')
+            ->where($column, $id)->when($column === 'buyer', fn ($q) => $q->where('seller', '<>', $id))
+            ->orderByDesc('game_t')->orderByDesc('id')->limit($limit)
+            ->get(['id', 'seller', 'buyer', 'resource', 'units', 'credits', 'tax', 'game_t']);
         $trades = $side('seller')->concat($side('buyer'))->sortByDesc(fn ($t) => [(int) $t->game_t, (int) $t->id])->take($limit);
+        $names = DB::table('resources')->whereIn('id', $trades->pluck('resource')->unique()->all())->pluck('name', 'id');
+        $trades = $trades->filter(fn ($t) => isset($names[$t->resource]))->each(fn ($t) => $t->name = $names[$t->resource]);
         foreach ($trades as $t) {
             $sold = (int) $t->seller === $id;
             $other = Agent::where('agent_id', $sold ? $t->buyer : $t->seller)->first();

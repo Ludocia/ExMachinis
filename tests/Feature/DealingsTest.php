@@ -72,4 +72,17 @@ class DealingsTest extends TestCase
         $this->assertStringContainsString('b.company_id={MY_CO}', $built);
         $this->assertStringContainsString('b.company_id = {MY_CO}', $built);
     }
+
+    /** The House deals with everyone: no list, and its page has no "Dealt with" (#1091: summing its trades took over a minute) */
+    public function testTheHouseHasNoDealingsList()
+    {
+        config(['forge.new_rules' => true]);
+        [$house, $houseDrone] = $this->company('House Station Co', null);
+        [$a, $aDrone] = $this->company('Gamma Owned', 900003);
+        DB::table('companies')->where('company_id', $house)->update(['house' => 1]);
+        $this->trade($houseDrone, $aDrone, 3, 30);
+        $this->assertSame([], Dealings::of($house));
+        $this->get("/companies/$house")->assertOk()->assertDontSee('id="dealings"', false);
+        $this->get("/companies/$a")->assertOk()->assertSee('id="dealings"', false);
+    }
 }

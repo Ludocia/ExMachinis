@@ -16,7 +16,12 @@ class Dealings
     /** The company's counterparties, the most traded first */
     public static function of(int $company, int $limit = 20): array
     {
-        $owner = DB::table('companies')->where('company_id', $company)->value('owner_id');
+        $self = DB::table('companies')->where('company_id', $company)->first(['owner_id', 'house']);
+        // The House trades with everyone; its millions of trades took over a minute to sum (#1091)
+        if (!$self || $self->house) {
+            return [];
+        }
+        $owner = $self->owner_id;
         // The bank's own companies (#642) share the game's owner: not a player's dealings
         if ($owner !== null && DB::table('users')->where('user_id', $owner)->whereNull('login')->exists()) {
             $owner = null;
