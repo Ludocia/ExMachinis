@@ -1,0 +1,57 @@
+# Dependabot's update pull requests (#1089, part of the triage in #1086).
+# Each one runs the Tests workflow, and merges like any other change: when CI
+# is green and the project lead says to; the merge deploys itself (AD-03).
+# Minor and patch updates come grouped, one pull request per ecosystem a
+# week; a major update comes on its own. tools/render (a local tool) and
+# game-engine/doc (notes) are left out.
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:17"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Composer
+    groups:
+      composer-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      composer-security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:17"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: npm
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:17"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Actions
+    groups:
+      actions:
+        patterns: ["*"]
