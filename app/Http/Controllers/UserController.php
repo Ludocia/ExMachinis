@@ -151,8 +151,10 @@ class UserController extends Controller
                     ? \App\Services\Ownership::bannedUntil((int) $viewer->user_id, (int) $id) : null,
             ];
         }
-        // The new rules (#639): who it deals with, same-owner deals flagged
-        $dealings = config('forge.new_rules') ? \App\Services\Dealings::of((int) $id) : null;
+        // The new rules (#639): who it deals with, same-owner deals flagged.
+        // Not for the House: it is the market, so everyone (and summing its
+        // millions of trades took over a minute, #1091)
+        $dealings = config('forge.new_rules') && !$company->house ? \App\Services\Dealings::of((int) $id) : null;
         // Its owner, for the title (#697)
         $owner = $company->owner_id !== null
             ? \Illuminate\Support\Facades\DB::table('users')->where('user_id', $company->owner_id)->value('login') : null;
