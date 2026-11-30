@@ -155,4 +155,37 @@ class ActionsPrune
             ->concat(DB::table('station_offers')->whereNull('cleared_t')->pluck('action_id'));
         return array_fill_keys($ids->map(fn ($id) => (int) $id)->all(), true);
     }
+
+    /** Real seconds status() is kept for */
+    public const STATUS_SECONDS = 60;
+
+    /**
+     * How big actions is and how far back it reaches (#1111, for #1110), for
+     * the clock API: {rows (estimated), gb, oldest_id, newest_id,
+     * oldest_age_hours (real hours since the oldest was written), keep_days,
+     * prune_from, prune_resting}. Read by the primary key and
+     * information_schema, and kept for a real minute
+     */
+    public static function status(): array
+    {
+        return Cache::remember('actions-status', self::STATUS_SECONDS, function () {
+            $size = DB::table('information_schema.tables')->whereRaw('table_schema = DATABASE()')->where('table_name', 'actions')
+                ->first([DB::raw('table_rows AS r'), DB::raw('data_length + index_length AS b')]);
+            // Its age by the database's clock, as the prune's own test reads it
+            $oldest = DB::table('actions')->orderBy('id')
+                ->first(['id', DB::raw('TIMESTAMPDIFF(SECOND, timestamp, NOW()) AS age')]);
+            $newest = DB::table('actions')->max('id');
+            $age = $oldest && $oldest->age !== null ? (int) $oldest->age / 3600 : null;
+            return [
+                'rows' => $size ? (int) $size->r : null,
+                'gb' => $size ? round((int) $size->b / 1e9, 2) : null,
+                'oldest_id' => $oldest ? (int) $oldest->id : null,
+                'newest_id' => $newest === null ? null : (int) $newest,
+                'oldest_age_hours' => $age === null ? null : round($age, 1),
+                'keep_days' => self::keepDays(),
+                'prune_from' => (int) Cache::get(self::CURSOR, 0),
+                'prune_resting' => Cache::has(self::REST),
+            ];
+        });
+    }
 }
