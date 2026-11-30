@@ -8,22 +8,22 @@
     "devDependencies": {
         "@vitejs/plugin-vue": "^5.2.4",
         "laravel-vite-plugin": "^1.2.0",
-        "sass": "^1.83.0",
+        "sass": "^1.108.2",
         "vite": "^6.3.5"
     },
     "dependencies": {
-        "@codemirror/commands": "6.8.1",
-        "@codemirror/language": "6.11.0",
-        "@codemirror/legacy-modes": "6.5.1",
-        "@codemirror/state": "6.5.2",
-        "@codemirror/view": "6.36.8",
-        "@lezer/highlight": "1.2.1",
-        "axios": "^1.8.4",
+        "@codemirror/commands": "6.11.2",
+        "@codemirror/language": "6.13.1",
+        "@codemirror/legacy-modes": "6.5.5",
+        "@codemirror/state": "6.7.6",
+        "@codemirror/view": "6.44.2",
+        "@lezer/highlight": "1.2.5",
+        "axios": "^1.21.1",
         "bootstrap": "^4.6.2",
         "jquery": "^3.7.1",
         "lodash": "^4.17.21",
         "popper.js": "^1.16.1",
-        "vue": "^3.5.13"
+        "vue": "^3.5.46"
     },
     "overrides": {
         "@lezer/common": "1.2.3",
