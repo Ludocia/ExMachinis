@@ -26,7 +26,7 @@
 
    3. <a id="4.3"></a>Break, learn, repeat. There is no test world: each merge is released to players for free: the Deploy workflow puts it on the live server once CI passes, per [AD-03](AD-03%20Deploying%20to%20the%20live%20server.md). Keep each pull request small enough that, if it breaks something, it is quick to see why and quick to fix or revert.
 
-   4. <a id="4.4"></a>Dependabot opens update pull requests for Composer, npm and GitHub Actions once a week (`.github/dependabot.yml`, #1089). They are tracked by the Dependabot triage issue, #1086, and need no issue of their own. They merge like any other change, per §5.6.
+   4. <a id="4.4"></a>Dependabot opens update pull requests for Composer, npm and GitHub Actions once a week (`.github/dependabot.yml`, #1089). They are tracked by the Dependabot triage issue, #1086, and need no issue of their own. They merge like any other change, per §5.6. On an npm update, the Dependabot frontend build workflow rebuilds `html/build`, commits it to the pull request and runs the tests again (#1104); merge only once those checks are green.
 
 5. # <a id="5"></a>Procedures
 

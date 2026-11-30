@@ -1,0 +1,89 @@
+name: Dependabot frontend build
+
+# The site commits its built JavaScript in html/build, and the Tests
+# workflow's frontend job fails when it doesn't match a fresh build (#1104).
+# Dependabot updates package.json and package-lock.json but can't rebuild,
+# so this rebuilds on its npm pull requests and commits the result to the
+# pull request's branch.
+#
+# - build: runs the new packages' code (npm ci, npm run build) with a
+#   read-only token and hands html/build over as an artifact.
+# - commit: may write, runs no package code, commits the artifact if it
+#   differs, then starts Tests on the new commit. A push made with the
+#   workflow's own token starts no workflows; workflow_dispatch does, and
+#   its checks report on the branch's new commit.
+#
+# Merging is unchanged: CI green and the project lead says so (AD-02).
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: dependabot-build-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.actor == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install and build
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: html-build
+          path: html/build
+          include-hidden-files: true
+          retention-days: 1
+
+  commit:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Replace html/build with the fresh build
+        run: rm -rf html/build
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: html-build
+          path: html/build
+
+      - name: Commit it, and run Tests on the new commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if [ -z "$(git status --porcelain html/build)" ]; then
+            echo "html/build is already up to date"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A html/build
+          git commit -m "Rebuild html/build for this update (#1104)"
+          git push origin "HEAD:$BRANCH"
+          gh workflow run tests.yml --ref "$BRANCH"
