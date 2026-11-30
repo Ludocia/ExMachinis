@@ -39,7 +39,6 @@ So the project doesn't depend on one person:
 
 - `game-engine/machine/trace_machine` is a compiled program whose source (`trace_machine.c`) isn't in the repository. Commit the source or delete the binary.
 - The logo (`html/images/logo.png`) looks original, but check the licence of the typeface it was drawn from.
-- `soundasleep/html2text` in `composer.json` is no longer used; remove it.
 
 Bundled code that stays, with its own notices: Lua 5.4 (`game-engine/lua54/`, MIT) and Richard Howe's eForth "embed" (`game-engine/src/embed/`, MIT). Bootstrap (MIT) and the npm and Composer dependencies are all permissive.
 

@@ -1,6 +1,6 @@
 {
   "resources/assets/js/app.js": {
-    "file": "assets/app-CyFLnS06.js",
+    "file": "assets/app-E4pQl_q1.js",
     "name": "app",
     "src": "resources/assets/js/app.js",
     "isEntry": true,
@@ -8,17 +8,21 @@
       "resources/assets/js/lua-editor.js"
     ],
     "css": [
-      "assets/app-DtCCFxu_.css"
+      "assets/app-CDeR9Skw.css"
     ]
   },
   "resources/assets/js/lua-editor.js": {
-    "file": "assets/lua-editor-BW2-wWEt.js",
+    "file": "assets/lua-editor-Csq7ckqg.js",
     "name": "lua-editor",
     "src": "resources/assets/js/lua-editor.js",
     "isDynamicEntry": true
   },
   "resources/assets/sass/app.scss": {
-    "file": "assets/app-BnHwhUKq.css",
+    "file": "assets/app-43pGerhG.css",
+    "name": "app",
+    "names": [
+      "app.css"
+    ],
     "src": "resources/assets/sass/app.scss",
     "isEntry": true
   }
