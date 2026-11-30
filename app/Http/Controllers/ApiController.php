@@ -40,7 +40,9 @@ class ApiController extends Controller
             // History tables holding more free space than rows (#827): forge:history-rebuild hands it back
             'rebuild' => $disk['rebuild']],
             // Do credits balance? (#937): the latest daily check, and how many recent ones didn't
-            'credits' => \App\Services\CreditCheck::status()]);
+            'credits' => \App\Services\CreditCheck::status(),
+            // How big actions is and how far back it reaches, and where its prune is (#1111)
+            'actions' => \App\Services\ActionsPrune::status()]);
     }
 
     /** Where the far minerals are found this season, and next season once published (#922) */

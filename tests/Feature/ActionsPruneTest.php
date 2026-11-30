@@ -142,4 +142,24 @@ class ActionsPruneTest extends TestCase
         $this->assertContains('actions', HistoryBudget::TABLES);
         $this->assertSame(['actions'], array_keys(HistoryBudget::rebuildable(['actions' => ['rows' => $gb / 10, 'free' => 3 * $gb]])));
     }
+
+    /** The clock API says how big actions is, how far back it reaches and where its prune is (#1111) */
+    public function testTheClockReportsTheActionsTable()
+    {
+        \Illuminate\Support\Facades\Cache::forget('actions-status');
+        $old = DB::table('actions')->insertGetId(['drone' => null, 'protocol' => 11100, 'multiplier' => 1, 'aborted' => 0,
+            'timestamp' => DB::raw('NOW() - INTERVAL 50 HOUR')]);
+        DB::table('actions')->where('id', '<', $old)->delete();
+        $new = DB::table('actions')->insertGetId(['drone' => null, 'protocol' => 11100, 'multiplier' => 1, 'aborted' => 0]);
+        \Illuminate\Support\Facades\Cache::put(ActionsPrune::CURSOR, $old);
+
+        $a = $this->getJson('/api/v1/clock')->assertOk()->json('actions');
+        $this->assertSame([$old, $new], [$a['oldest_id'], $a['newest_id']]);
+        $this->assertEqualsWithDelta(50, $a['oldest_age_hours'], 0.2);
+        $this->assertSame($old, $a['prune_from']);
+        $this->assertFalse($a['prune_resting']);
+        $this->assertIsInt($a['rows']);
+        $this->assertArrayHasKey('gb', $a);
+        $this->assertSame(ActionsPrune::keepDays(), $a['keep_days']);
+    }
 }
