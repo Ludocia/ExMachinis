@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Dependabot's npm pull requests, after their frontend is rebuilt
+  # (dependabot-build.yml, #1104): a push made with the workflow's own token
+  # starts no workflows. Deploy follows only push runs on main
+  workflow_dispatch:
 
 jobs:
   phpunit:
