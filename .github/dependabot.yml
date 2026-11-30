@@ -34,6 +34,16 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: npm
+    # Until the site moves to Bootstrap 5 (#1109, #1108): Bootstrap 4's
+    # JavaScript refuses to run on jQuery 4, and Bootstrap 5 is a migration
+    # of the markup, not a version bump. Minor and patch updates still come
+    ignore:
+      - dependency-name: bootstrap
+        update-types: [version-update:semver-major]
+      - dependency-name: jquery
+        update-types: [version-update:semver-major]
+      - dependency-name: popper.js
+        update-types: [version-update:semver-major]
     groups:
       npm-minor-and-patch:
         applies-to: version-updates
