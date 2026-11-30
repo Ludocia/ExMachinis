@@ -26,8 +26,12 @@ use Illuminate\Support\Facades\Log;
  *     house_rules.actions_keep_days game days before the game clock's now.
  *     An action whose events are all gone (pruned by HistoryBudget, or lock
  *     and unlock events the archiver drops) has no game time left: it goes
- *     once its row is as many real days old, which is at least as many game
- *     days at any clock speed of 1x or more.
+ *     once its row is ORPHAN_HOURS real hours old (#1110). It waited as many
+ *     real days as the keep has game days, which at the live clock's 800x
+ *     kept a real month of actions (85 million rows, 5.7 GB) while the disk
+ *     was over its history budget. Nothing reads such an action: the engines
+ *     and the drones' queries read events, and the drone page finds a
+ *     drone's actions through its events (#1091).
  *
  * Each window is read without locks (a plain read) and its finished actions
  * are deleted by id, so the only row locks taken are on rows nothing else
@@ -97,6 +101,7 @@ class ActionsPrune
         }
         Cache::forever(self::CURSOR, $from);
         $out['from'] = $from;
+        Cache::put(self::LAST, $out + ['ceiling' => $ceiling, 'at' => time()], 86400);
         if ($out['deleted'] > 0) {
             Log::info('actions prune: deleted ' . $out['deleted'] . ' finished actions older than ' . $days
                 . ' game days, of ' . $out['read'] . ' read' . ($out['done'] ? ' (pass done)' : ', next from action ' . $from));
@@ -121,8 +126,8 @@ class ActionsPrune
                AND NOT EXISTS (SELECT 1 FROM tool_locks AS t WHERE t.action = x.id)
                AND NOT EXISTS (SELECT 1 FROM share_requests AS r WHERE r.action = x.id)
                AND IFNULL((SELECT MAX(a.game_t) FROM events_archive AS a WHERE a.action = x.id),
-                          IF(x.timestamp IS NULL OR x.timestamp < NOW() - INTERVAL ? DAY, 0, ?)) < ?',
-            [$from, $hi, $days, $cutoff, $cutoff]));
+                          IF(x.timestamp IS NULL OR x.timestamp < NOW() - INTERVAL ? HOUR, 0, ?)) < ?',
+            [$from, $hi, min(self::ORPHAN_HOURS, $days * 24), $cutoff, $cutoff]));
         $ids = array_values(array_filter($ids, fn ($id) => !isset($held[$id])));
         $deleted = 0;
         foreach (array_chunk($ids, 500) as $chunk) {
@@ -156,6 +161,12 @@ class ActionsPrune
         return array_fill_keys($ids->map(fn ($id) => (int) $id)->all(), true);
     }
 
+    /** Real hours an action with no events left is kept (#1110): at least a game day at any clock speed */
+    public const ORPHAN_HOURS = 24;
+
+    /** What the last keeper call did, for status() */
+    public const LAST = 'actions-prune-last';
+
     /** Real seconds status() is kept for */
     public const STATUS_SECONDS = 60;
 
@@ -185,6 +196,10 @@ class ActionsPrune
                 'keep_days' => self::keepDays(),
                 'prune_from' => (int) Cache::get(self::CURSOR, 0),
                 'prune_resting' => Cache::has(self::REST),
+                // The last keeper call: where its pass had to stop, and what it did (#1110)
+                'prune_last' => ($last = Cache::get(self::LAST)) ? ['ceiling' => (int) $last['ceiling'],
+                    'deleted' => (int) $last['deleted'], 'read' => (int) $last['read'], 'done' => (bool) $last['done'],
+                    'seconds_ago' => time() - (int) $last['at']] : null,
             ];
         });
     }
