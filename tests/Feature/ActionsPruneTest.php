@@ -174,4 +174,18 @@ class ActionsPruneTest extends TestCase
         $this->assertArrayHasKey('gb', $a);
         $this->assertSame(ActionsPrune::keepDays(), $a['keep_days']);
     }
+
+    /** The House's order events carry action 0: one first at the cutoff doesn't stop the pass (#1116) */
+    public function testAHouseOrderAtTheCutoffDoesNotStopThePass()
+    {
+        $now = World::gameNow();
+        $cutoff = $now - ActionsPrune::keepDays() * 86400;
+        $oldDone = $this->action($now - 40 * 86400);
+        DB::table('events')->insert(['event_type' => 4, 'action' => 0, 'logged' => 1, 'outcome' => 1, 'drone' => $this->drone,
+            'resource' => 1, 'installed' => 0, 'locked' => 0, 'new_quantity' => 5, 'game_t' => $cutoff]);
+        $this->action($now, 'events', 0);
+        $this->assertGreaterThan($oldDone, ActionsPrune::ceiling($cutoff));
+        ActionsPrune::runIfDue(30);
+        $this->assertFalse($this->exists($oldDone));
+    }
 }

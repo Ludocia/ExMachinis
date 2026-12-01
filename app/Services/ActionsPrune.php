@@ -144,8 +144,10 @@ class ActionsPrune
      */
     public static function ceiling(int $cutoff): int
     {
+        // A real action's: the House's order events carry action 0, and one
+        // first at the cutoff made the ceiling 0 and every pass end at once (#1116)
         $at = DB::selectOne('SELECT e.action FROM events AS e FORCE INDEX (events_game_t_idx)
-            WHERE e.game_t >= ? AND e.action IS NOT NULL ORDER BY e.game_t LIMIT 1', [$cutoff]);
+            WHERE e.game_t >= ? AND e.action > 0 ORDER BY e.game_t LIMIT 1', [$cutoff]);
         return $at ? (int) $at->action : (int) DB::table('actions')->max('id') + 1;
     }
 
