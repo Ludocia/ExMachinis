@@ -63,6 +63,11 @@ class ActionsPruneTest extends TestCase
         $bare = DB::table('actions')->insertGetId(['drone' => $this->drone, 'protocol' => 3, 'multiplier' => 1, 'aborted' => 0,
             'timestamp' => now()->subDays(40)]);
         $bareNew = DB::table('actions')->insertGetId(['drone' => $this->drone, 'protocol' => 3, 'multiplier' => 1, 'aborted' => 0]);
+        // A real day old is enough (#1110): it waited a real month, and kept the live world's whole history
+        $bareDay = DB::table('actions')->insertGetId(['drone' => $this->drone, 'protocol' => 3, 'multiplier' => 1, 'aborted' => 0,
+            'timestamp' => DB::raw('NOW() - INTERVAL 25 HOUR')]);
+        $bareHours = DB::table('actions')->insertGetId(['drone' => $this->drone, 'protocol' => 3, 'multiplier' => 1, 'aborted' => 0,
+            'timestamp' => DB::raw('NOW() - INTERVAL 23 HOUR')]);
         // The pass's end: an action with an event now
         $this->action($now, 'events', 0);
 
@@ -77,7 +82,14 @@ class ActionsPruneTest extends TestCase
         $this->assertTrue($this->exists($waited), 'one a drone waits for is kept');
         $this->assertTrue($this->exists($shares), 'one with a share request on its way is kept');
         $this->assertTrue($this->exists($bareNew), 'a new action with no events yet is kept');
-        $this->assertGreaterThanOrEqual(2, $r['deleted']);
+        $this->assertFalse($this->exists($bareDay), 'one with no events left goes once its row is a real day old');
+        $this->assertTrue($this->exists($bareHours), 'but not before');
+        Cache::forget('actions-status');
+        $last = ActionsPrune::status()['prune_last'] ?? null;
+        $this->assertNotNull($last, 'the clock says what the last call did');
+        $this->assertTrue($last['done']);
+        $this->assertGreaterThanOrEqual(3, $last['deleted']);
+        $this->assertGreaterThanOrEqual(3, $r['deleted']);
 
         // Its archived events stay, and the drone's pages still work without it
         $this->assertTrue(DB::table('events_archive')->where('action', $oldDone)->exists());
