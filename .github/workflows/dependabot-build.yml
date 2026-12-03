@@ -67,7 +67,7 @@ jobs:
       - name: Replace html/build with the fresh build
         run: rm -rf html/build
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: html-build
           path: html/build
