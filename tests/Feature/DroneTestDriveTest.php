@@ -115,6 +115,39 @@ class DroneTestDriveTest extends TestCase
         $this->assertSame($drive['lines'], DroneTestDrive::run($company, $miner)['lines']);
     }
 
+    /** The planets sell $resource at Earth (object 3) at $price: a House drone with stock and an open sell order */
+    private function planetsSell(int $resource, int $price, int $units = 10): void
+    {
+        $house = (int) Startups::start($this->player('Planets ' . $resource), 'Planets ' . $resource, 'function launched() end')['company'];
+        DB::table('companies')->where('company_id', $house)->update(['house' => 1, 'startup' => 0]);
+        $drone = (int) DB::table('agents')->where('company_id', $house)->value('agent_id');
+        DB::table('agents')->where('agent_id', $drone)->update(['object_id' => 3]);
+        DB::table('holdings')->insert(['drone' => $drone, 'resource' => $resource, 'installed' => 0, 'locked' => 0,
+            'units' => $units, 'event_id' => 0]);
+        DB::table('latest_orders')->insert(['drone' => $drone, 'resource' => $resource, 'event_type' => 4, 'event_id' => 0,
+            'price' => $price, 'quantity' => 0, 'units' => $units, 'place' => 3]);
+    }
+
+    /** #1120: a kit bought in a drive is in the hold, and launching it says what a drone would do */
+    public function testAKitBoughtIsAboardAndALaunchIsFollowed()
+    {
+        $owner = $this->player('Kit Buyer');
+        [$company, $drone] = $this->minerStartup($owner);
+        $this->planetsSell(6001, 900);
+        $script = 'function launched() print("buy " .. buy_here(1, 6001)) print("aboard " .. units(6001)) '
+            . 'print("launch " .. launch(me(), 6001)) print("after " .. units(6001)) end';
+        $drive = DroneTestDrive::run($company, $script);
+        $lines = implode("\n", $drive['lines']);
+        $this->assertNull($drive['error'], $lines);
+        // The kit it bought is aboard, and the launch uses it
+        $this->assertStringContainsString('would buy 1 Mining Cruiser (A1) for 900 credits at Earth', $lines);
+        $this->assertStringContainsString('it would say: aboard 1', $lines);
+        $this->assertStringContainsString('it would say: launch 0', $lines);
+        $this->assertStringContainsString('it would say: after 0', $lines);
+        // ... and the drive says it won't follow the copy (#1120: a script waiting for it "stopped dead")
+        $this->assertStringContainsString('would launch a copy from 1 Mining Cruiser (A1): the test drive follows only this drone, not the copy', $lines);
+    }
+
     public function testAnErrorSaysItsLineAndWhatCameBefore()
     {
         $owner = $this->player('Drive Error');

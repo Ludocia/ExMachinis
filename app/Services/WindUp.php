@@ -168,6 +168,12 @@ class WindUp
                 DB::table('users')->where('user_id', $b->user_id)->update(['credits' => DB::raw('credits + ' . $amount)]);
                 CreditFlows::record('bank_paid', $amount, $company, (int) $b->user_id);   // #937
             }
+            // Its players' standing orders go, each kept for "since you last looked" (#1122)
+            if (\Illuminate\Support\Facades\Schema::hasTable('share_orders_ended')) {
+                DB::statement('INSERT INTO share_orders_ended (user_id, company_id, side, units, price, cause, game_t) '
+                    . 'SELECT user_id, company_id, side, units, price, ?, ? FROM player_share_orders WHERE company_id = ?',
+                    [$cause, $now, $company]);
+            }
             DB::table('player_share_orders')->where('company_id', $company)->delete();
             // Its drones leave the game with what they hold, or (closed by its
             // code) become wrecks with it

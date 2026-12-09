@@ -136,6 +136,33 @@ class PlayerSharesTest extends TestCase
     }
 
     /** #766: a pegged order follows the bank's price, and trades when a move makes it meet another */
+    /**
+     * #1121: a pegged order filled by another order's re-peg in the same
+     * pass keeps what is left. It was re-made from the copy read before the
+     * pass, so its filled units stood again ("5 left after 3 filled")
+     */
+    public function testARepegKeepsWhatAnEarlierRepegFilled()
+    {
+        $owner = $this->player('Repeg Seller');
+        $id = $this->matured($owner, 'Repeg Co', 100000);
+        $this->assertTrue(PlayerShares::order($owner, $id, 'sell', 10, 0, ['ref' => 'sells_at', 'offset_bp' => 500])['ok']);
+        $buyer = $this->player('Repeg Buyer');
+        DB::table('users')->where('user_id', $buyer->user_id)->update(['credits' => 100000]);
+        $r = PlayerShares::order($buyer, $id, 'buy', 15, 0, ['ref' => 'sells_at', 'offset_bp' => -1000]);
+        $this->assertSame([0, 15], [$r['traded'], $r['standing']]);
+        // Cash-out falls far: the sell's re-peg (first, by id) meets the buy at its old price
+        DB::table('companies')->where('company_id', $id)->update(['credits' => 60000]);
+        PlayerShares::repeg();
+        $held = PlayerShares::held((int) $buyer->user_id, $id);
+        $this->assertGreaterThan(0, $held, 'the re-pegged sell filled some of the buy');
+        $standing = (int) DB::table('player_share_orders')->where('user_id', $buyer->user_id)->where('company_id', $id)->sum('units');
+        $this->assertSame(15, $held + $standing, 'bought and still wanted add up to the 15 asked for');
+        // And the order says how much of it filled
+        $order = collect(PlayerShares::of($buyer)['orders'])->firstWhere('company_id', $id);
+        $this->assertSame([15, $held], [$order['asked'], $order['filled']]);
+        $this->actingAs($buyer)->get('/account')->assertOk()->assertSee('filled ' . $held . ' of 15');
+    }
+
     public function testPeggedOrdersFollowTheBank()
     {
         $owner = $this->player('Peg Seller');

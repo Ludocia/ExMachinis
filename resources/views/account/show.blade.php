@@ -22,11 +22,14 @@
                             <li>You {{ $f['side'] }} {{ number_format($f['units']) }} {{ $f['name'] }} {{ \Illuminate\Support\Str::plural('share', $f['units']) }} at {{ number_format($f['price']) }}
                                 {{ $f['side'] === 'sold' ? 'to' : 'from' }} {{ $f['with'] }} ({{ $f['when'] }}).@if(!empty($f['rebate'])) Your order had rested, so the bank paid you a {{ number_format($f['rebate']) }}-credit rebate.@endif</li>
                         @endforeach
+                        @foreach($digest['orders_ended'] ?? [] as $e)
+                            <li>Your order to {{ $e['side'] }} {{ number_format($e['units']) }} <a href="{{ url('companies/' . $e['company_id']) }}">{{ $e['name'] }}</a> shares at {{ number_format($e['price']) }} ended: {{ $e['closed'] ? 'its founder closed the company' : 'the company ended' }} ({{ $e['when'] }}).</li>
+                        @endforeach
                         @foreach($digest['same_owner_deals'] as $f)
                             <li>{{ $f['company'] }} dealt with {{ $f['with'] }}, a company of yours: flagged on both pages.</li>
                         @endforeach
                         @foreach(array_slice($digest['news'], 0, 5) as $n)<li>News: {{ $n['text'] }}</li>@endforeach
-                        @if(!$digest['companies'] && !$digest['dividends'] && !$digest['bank_paid'] && !$digest['news'] && empty($digest['share_fills']))<li>Nothing new.</li>@endif
+                        @if(!$digest['companies'] && !$digest['dividends'] && !$digest['bank_paid'] && !$digest['news'] && empty($digest['share_fills']) && empty($digest['orders_ended']))<li>Nothing new.</li>@endif
                     </ul>
                 </div>
             @endif
@@ -119,6 +122,7 @@
                     @foreach($portfolio['orders'] as $o)
                         <li>{{ $o['side'] === 'buy' ? 'Buy' : 'Sell' }} {{ number_format($o['units']) }} of
                             <a href="{{ url('companies/' . $o['company_id']) }}#player-shares">{{ $o['name'] }}</a> at {{ number_format($o['price']) }}
+                            @if(!empty($o['filled']))<small class="text-muted">(filled {{ number_format($o['filled']) }} of {{ number_format($o['asked']) }})</small>@endif
                             @if(!empty($o['peg']))<small class="text-muted">(follows {{ $o['peg'] === 'buys_at' ? 'what the bank buys at' : 'what the bank sells at' }}
                                 {{ $o['offset_percent'] >= 0 ? '+' : '−' }}{{ abs($o['offset_percent']) }}%)</small>@endif
                             {{-- An order the range has left can't fill, and stands unseen (#715) --}}

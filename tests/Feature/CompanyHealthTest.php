@@ -127,6 +127,37 @@ class CompanyHealthTest extends TestCase
             ->assertJsonPath('health.stalled_reason', null);
     }
 
+    /** #1123: a drone on its way to sell its load holds off "it has sold nothing" */
+    public function testADroneHaulingGoodsIsNotStalledForWantOfASale()
+    {
+        $user = User::create(['name' => 'Health', 'email' => uniqid() . '@example.com', 'password' => bcrypt('secret-password')]);
+        $agent = Release::release($user, 'Long Haul', 'function launched() end');
+        $company = (int) $agent->company_id;
+        $drone = (int) $agent->agent_id;
+        $now = World::gameNow();
+        DB::table('companies')->where('company_id', $company)->update(['founded_t' => $now - 20 * 86400]);
+        // It mined an hour ago, but has never sold
+        DB::table('events')->insert(['event_type' => 1, 'action' => 0, 'outcome' => 1, 'drone' => $drone,
+            'resource' => 1100, 'installed' => 0, 'locked' => 0, 'new_quantity' => 40, 'game_t' => $now - 3600]);
+        $h = CompanyHealth::of($company);
+        $this->assertSame(0, $h['hauling']);
+        $this->assertSame('it has sold nothing for 10 game days or more', $h['stalled_reason']);
+
+        // Flying, two game days from arrival, with ore aboard
+        DB::table('events')->insert(['event_type' => 3, 'action' => 0, 'outcome' => 0, 'drone' => $drone,
+            'new_location' => 10, 'game_t' => $now + 2 * 86400]);
+        DB::table('holdings')->where('drone', $drone)->where('resource', 1100)->delete();
+        DB::table('holdings')->insert(['drone' => $drone, 'resource' => 1100, 'units' => 40, 'installed' => 0, 'locked' => 0, 'event_id' => 0]);
+        $h = CompanyHealth::of($company);
+        $this->assertSame(1, $h['hauling']);
+        $this->assertFalse($h['stalled'], 'on its way to sell');
+        $this->getJson('/api/v1/companies/' . $company)->assertJsonPath('health.hauling', 1);
+
+        // Flying with nothing but fuel aboard: no load to sell
+        DB::table('holdings')->where('drone', $drone)->where('resource', 1100)->delete();
+        $this->assertSame('it has sold nothing for 10 game days or more', CompanyHealth::of($company)['stalled_reason']);
+    }
+
     public function testACompanyWithNoWorkingDroneIsAtRisk()
     {
         $user = User::create(['name' => 'Health', 'email' => uniqid() . '@example.com', 'password' => bcrypt('secret-password')]);

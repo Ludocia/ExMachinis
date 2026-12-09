@@ -5,6 +5,7 @@ namespace App\Services;
 use App\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Players' shares and the bank (#638, step 3 of the new rules in #635).
@@ -98,7 +99,14 @@ class PlayerShares
         }
         $moved = 0;
         $prices = [];
-        foreach (DB::table('player_share_orders')->whereNotNull('peg_ref')->orderBy('id')->get() as $o) {
+        foreach (DB::table('player_share_orders')->whereNotNull('peg_ref')->orderBy('id')->pluck('id') as $orderId) {
+            // Read afresh: an earlier order's re-peg in this pass may have
+            // filled some of it, or all (#1121: re-made from a copy read before
+            // the pass, its filled units stood again, "5 left after 3 filled")
+            $o = DB::table('player_share_orders')->where('id', $orderId)->first();
+            if (!$o) {
+                continue;
+            }
             $c = (int) $o->company_id;
             if (!self::company($c)) {
                 continue;
@@ -112,6 +120,10 @@ class PlayerShares
                 continue;
             }
             DB::transaction(function () use ($o, $user, $c, &$moved) {
+                $o = DB::table('player_share_orders')->where('id', $o->id)->lockForUpdate()->first();
+                if (!$o) {
+                    return;
+                }
                 DB::table('player_share_orders')->where('id', $o->id)->delete();
                 $r = self::order($user, $c, $o->side, (int) $o->units, 0, ['ref' => $o->peg_ref, 'offset_bp' => (int) $o->peg_offset_bp],
                     $o->game_t !== null ? (int) $o->game_t : null, (bool) ($o->by_script ?? false));
@@ -123,6 +135,10 @@ class PlayerShares
                 // that kept the id found "You have no such order." after a reprice)
                 if (($r['order'] ?? null) !== null && (int) $r['order'] !== (int) $o->id) {
                     DB::table('player_share_orders')->where('id', $r['order'])->update(['id' => $o->id]);
+                }
+                // ... and what it first asked for (#1121)
+                if (($r['order'] ?? null) !== null && property_exists($o, 'asked')) {
+                    DB::table('player_share_orders')->where('id', $o->id)->update(['asked' => $o->asked]);
                 }
                 $moved++;
             });
@@ -147,7 +163,17 @@ class PlayerShares
     {
         $ids = DB::table('player_share_orders AS o')->join('companies AS c', 'c.company_id', '=', 'o.company_id')
             ->whereNotNull('c.eliminated_at')->pluck('o.id')->all();
-        return $ids ? DB::table('player_share_orders')->whereIn('id', $ids)->delete() : 0;
+        if (!$ids) {
+            return 0;
+        }
+        // Each kept for "since you last looked" (#1122)
+        if (Schema::hasTable('share_orders_ended')) {
+            DB::statement('INSERT INTO share_orders_ended (user_id, company_id, side, units, price, cause, game_t) '
+                . 'SELECT o.user_id, o.company_id, o.side, o.units, o.price, c.end_cause, ? FROM player_share_orders AS o '
+                . 'JOIN companies AS c ON c.company_id = o.company_id WHERE o.id IN (' . implode(',', array_map('intval', $ids)) . ')',
+                [World::gameNow()]);
+        }
+        return DB::table('player_share_orders')->whereIn('id', $ids)->delete();
     }
 
     /**
@@ -782,6 +808,7 @@ class PlayerShares
             if ($standing > 0) {
                 $id = DB::table('player_share_orders')->insertGetId(['user_id' => $me, 'company_id' => $company,
                     'side' => $side, 'units' => $standing, 'price' => $price, 'created_at' => now(), 'game_t' => $placedT ?? World::gameNow()]
+                    + (Schema::hasColumn('player_share_orders', 'asked') ? ['asked' => $units] : [])   // #1121
                     + ($byScript ? ['by_script' => 1] : [])
                     + ($peg !== null ? ['peg_ref' => $peg['ref'], 'peg_offset_bp' => $peg['offset_bp']] : []));
             }
@@ -1158,6 +1185,24 @@ class PlayerShares
      * (bought or sold), units, price, with (the other side's name, or "the
      * bank"), when, ago, game_time
      */
+    /**
+     * The account's standing orders that ended with their company since
+     * $since (#1122), newest first: each {company_id, name, side, units,
+     * price, closed (its founder closed it), when, game_time}
+     */
+    public static function endedOrders(int $user, int $since, int $limit = 20): array
+    {
+        if (!Schema::hasTable('share_orders_ended')) {
+            return [];
+        }
+        return DB::table('share_orders_ended as e')->join('companies as c', 'c.company_id', '=', 'e.company_id')
+            ->where('e.user_id', $user)->where('e.game_t', '>', $since)->orderByDesc('e.id')->limit($limit)
+            ->get(['e.company_id', 'c.name', 'e.side', 'e.units', 'e.price', 'e.cause', 'e.game_t'])
+            ->map(fn ($e) => ['company_id' => (int) $e->company_id, 'name' => $e->name, 'side' => $e->side,
+                'units' => (int) $e->units, 'price' => (int) $e->price, 'closed' => $e->cause === 'closed',
+                'when' => DronePage::when((int) $e->game_t), 'game_time' => (int) $e->game_t])->all();
+    }
+
     public static function fills(int $user, int $since, int $limit = 20): array
     {
         return DB::table('player_share_trades as t')->join('companies as c', 'c.company_id', '=', 't.company_id')
@@ -1201,11 +1246,15 @@ class PlayerShares
         $range = [];
         $orders = DB::table('player_share_orders as o')->join('companies as c', 'c.company_id', '=', 'o.company_id')
             ->where('o.user_id', $user->user_id)->orderBy('o.id')
-            ->get(array_merge(['o.id', 'o.company_id', 'c.name', 'o.side', 'o.units', 'o.price'], self::pegColumns('o')))
+            ->get(array_merge(['o.id', 'o.company_id', 'c.name', 'o.side', 'o.units', 'o.price'],
+                Schema::hasColumn('player_share_orders', 'asked') ? ['o.asked'] : [], self::pegColumns('o')))
             ->map(function ($o) use (&$range) {
                 $p = $range[$o->company_id] ??= self::tradable((int) $o->company_id) ? self::prices((int) $o->company_id) : null;
                 return ['id' => (int) $o->id, 'company_id' => (int) $o->company_id, 'name' => $o->name,
                     'side' => $o->side, 'units' => (int) $o->units, 'price' => (int) $o->price,
+                    // How many it asked for, when known, and how many of those filled (#1121)
+                    'asked' => isset($o->asked) ? (int) $o->asked : null,
+                    'filled' => isset($o->asked) ? max(0, (int) $o->asked - (int) $o->units) : null,
                     'low' => $p['low'] ?? null, 'high' => $p['high'] ?? null,
                     'out_of_range' => $p === null || (int) $o->price < $p['low'] || (int) $o->price > $p['high']] + self::pegOf($o);
             })->all();

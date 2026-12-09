@@ -277,6 +277,8 @@ class PlayerBoards
             'news' => array_values(array_filter(HouseMarket::news(), fn ($n) => $n['to_day'] > $sinceDay)),
             // Its share orders that filled (#715: nothing said when one did)
             'share_fills' => PlayerShares::fills((int) $user->user_id, $since),
+            // Its standing orders that ended with their company (#1122: they went without a word)
+            'orders_ended' => PlayerShares::endedOrders((int) $user->user_id, $since),
             // Where the next look starts, once this one is shown
             'until_t' => $now,
             'until_trade' => $lastTrade,

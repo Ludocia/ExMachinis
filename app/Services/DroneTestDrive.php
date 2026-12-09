@@ -358,6 +358,8 @@ class DroneTestDrive
             $p === 11 => "pull $n " . $res($resource) . " from drone or order $last",
             $p === 10 => "push $n " . $res($resource) . " to drone or order $last",
             $p === 7 => 'post a sell order for ' . $res($last) . ' at ' . (int) ($args[0] ?? 0) . ' a unit, keeping ' . (int) ($args[1] ?? 0),
+            // #1120: the copy isn't run, so a script waiting for it waits on
+            $p === 12 => 'launch a copy from ' . ($used !== '' ? $used : 'a kit') . ': the test drive follows only this drone, not the copy',
             $p === 8 => 'post a buy order for ' . $res($last) . ' at ' . (int) ($args[0] ?? 0) . ' a unit, up to ' . (int) ($args[1] ?? 0) . ' aboard',
             default => lcfirst($name) . ($made !== '' || $used !== '' ? ' (' . trim(($used !== '' ? "using $used" : '')
                 . ($made !== '' ? ($used !== '' ? ', ' : '') . "making $made" : '')) . ')' : ''),
