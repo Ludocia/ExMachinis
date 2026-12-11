@@ -193,10 +193,31 @@ end
 
 -- Work
 
+-- The nearest exchange that has fuel on sale (#1126)
+function nearest_fuel()
+  local best, best_hours = nil, UNREACHABLE
+  for _, s in ipairs(house_supply(fuel)) do
+    if s.on_sale > 0 and hours_to(s.place) < best_hours then best, best_hours = s.place, hours_to(s.place) end
+  end
+  return best
+end
+
+-- The fuel floor stops mining and making, not flying: where no fuel is sold
+-- (some moons), fly to the nearest that sells it rather than wait for ever
+-- (#1126: copies were stranded at their sites)
 function refuel()
   if units(fuel) >= refuel_below then return end
   raise_cash(CREDITS_FOR_FUEL)
+  local before = units(fuel)
   buy_here(FUEL_TOP_UP, fuel)
+  if units(fuel) <= before then
+    local place = nearest_fuel()
+    if place and place ~= location() and go(place) == 0 then
+      raise_cash(CREDITS_FOR_FUEL)
+      buy_here(FUEL_TOP_UP, fuel)
+      return
+    end
+  end
   wait(GAME_HOUR)
 end
 
@@ -218,6 +239,7 @@ end
 
 function work()
   refuel()
+  if location() ~= site then go(site) end   -- back from refuelling elsewhere
   while units(ore) < ORE_PER_REFINING do
     local result = mine(ore)
     if result == -30 then refuel()
