@@ -77,8 +77,8 @@ class SinceLooked
         }
         $card = ['since' => $d['since'], 'capped' => $d['capped'], 'companies' => $companies,
             'dividends' => $d['dividends'], 'bank_paid' => $d['bank_paid'], 'share_fills' => $d['share_fills'],
-            'news' => array_slice($d['news'], 0, 3), 'failing' => $worst];
-        $quiet = !$companies && !$d['dividends'] && !$d['bank_paid'] && !$d['share_fills'];
+            'orders_ended' => $d['orders_ended'], 'news' => array_slice($d['news'], 0, 3), 'failing' => $worst];
+        $quiet = !$companies && !$d['dividends'] && !$d['bank_paid'] && !$d['share_fills'] && !$d['orders_ended'];
         return $quiet ? null : $card;
     }
 

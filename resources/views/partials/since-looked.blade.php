@@ -20,6 +20,9 @@
                 <li>You {{ $f['side'] }} {{ number_format($f['units']) }} {{ $f['name'] }} shares at {{ number_format($f['price']) }}
                     {{ $f['side'] === 'sold' ? 'to' : 'from' }} {{ $f['with'] }}.@if(!empty($f['rebate'])) The bank paid you a {{ number_format($f['rebate']) }}-credit rebate for your resting order.@endif</li>
             @endforeach
+            @foreach($card['orders_ended'] ?? [] as $e)
+                <li>Your order to {{ $e['side'] }} {{ number_format($e['units']) }} <a href="{{ url('companies/' . $e['company_id']) }}">{{ $e['name'] }}</a> shares at {{ number_format($e['price']) }} ended: {{ $e['closed'] ? 'its founder closed the company' : 'the company ended' }}, {{ $e['when'] }}.</li>
+            @endforeach
             @if($card['failing'])
                 <li><strong>To fix:</strong> <a href="{{ url('companies/' . $card['failing']['company_id']) }}#health">{{ $card['failing']['name'] }}</a>:
                     {{ $card['failing']['what'] }} failed {{ $card['failing']['times'] }} of {{ $card['failing']['tries'] }} times over the last game day

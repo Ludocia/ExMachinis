@@ -62,6 +62,23 @@ class SinceLookedTest extends TestCase
         $this->assertSame(0, SinceLooked::for($p)['companies'][0]['sales'] ?? 0);
     }
 
+    /** #1122: a standing order that ends with its company is said, not lost without a word */
+    public function testAnOrderEndedByItsCompanyClosingIsSaid()
+    {
+        $p = $this->player('Order Holder');
+        $id = Startups::start($p, 'Closing Co', 'function launched() wait(60) end')['company'];
+        DB::table('users')->where('user_id', $p->user_id)->update(['last_seen_t' => World::gameNow() - 3600, 'last_seen_trade' => null]);
+        DB::table('player_share_orders')->insert(['user_id' => $p->user_id, 'company_id' => $id, 'side' => 'buy',
+            'units' => 5, 'price' => 120, 'game_t' => World::gameNow() - 1800]);
+        \App\Services\WindUp::windUp($id, 'closed');
+        $this->assertSame(0, DB::table('player_share_orders')->where('company_id', $id)->count());
+        Cache::flush();
+        $ended = SinceLooked::for($p)['orders_ended'];
+        $this->assertSame([['buy', 5, 120, true]], array_map(fn ($e) => [$e['side'], $e['units'], $e['price'], $e['closed']], $ended));
+        $this->actingAs($p)->get('/')->assertOk()->assertSee('Your order to buy 5', false)
+            ->assertSee('its founder closed the company');
+    }
+
     public function testNothingForVisitors()
     {
         $this->get('/')->assertOk()->assertDontSee('id="since-looked"', false)->assertDontSee('id="my-feed"', false);

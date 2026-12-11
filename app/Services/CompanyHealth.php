@@ -44,6 +44,9 @@ use Illuminate\Support\Facades\DB;
  *   actions its drones tried and failed over the last game day, by what
  *   they were, since a drone failing the same action over and over looks
  *   idle (round 70: "Make Alloys" failed every few hours, health said idle)
+ * - hauling (#1123): working drones flying with goods aboard other than
+ *   fuel. While any is, "it has sold nothing" doesn't stall the company: a
+ *   fleet on a 5-game-day haul to sell its load was flagged mid-voyage
  */
 class CompanyHealth
 {
@@ -113,6 +116,8 @@ class CompanyHealth
         }
         $health['last_sale'] = $sold !== null ? (int) floor(($now - (int) $sold) / 3600)
             : ($now - $founded >= $lookback ? self::IDLE_LOOKBACK * 24 : null);
+        // Its drones on the way with goods to sell (#1123)
+        $health['hauling'] = self::hauling($company, $now);
         // Its actions that failed over the last game day (#715)
         $health['failing'] = self::failing($company, $now);
         // An ended company is neither stalled nor at risk: it has ended (#686)
@@ -123,6 +128,14 @@ class CompanyHealth
         $health['at_risk_reason'] = $ended ? null : self::riskReason($health);
         $health['at_risk'] = $health['at_risk_reason'] !== null;
         return $health;
+    }
+
+    /** Its working drones flying now with goods aboard other than fuel (#1123) */
+    public static function hauling(int $company, int $now): int
+    {
+        return (int) DB::selectOne('SELECT COUNT(*) AS n FROM agents AS a WHERE a.company_id = ? AND a.wrecked_at IS NULL AND '
+            . DronePage::flyingSql('a.agent_id', (string) $now) . ' AND EXISTS (SELECT 1 FROM holdings AS h WHERE h.drone = a.agent_id '
+            . 'AND h.resource <> ' . self::FUEL . ' AND h.installed = 0 AND h.units > 0)', [$company])->n;
     }
 
     /** Why a company is stalled (#540, #689), or null */
@@ -139,8 +152,9 @@ class CompanyHealth
             && ($h['last_sale'] === null || $h['last_sale'] >= self::STALLED_HOURS)) {
             return "{$h['idle_drones']} of its {$h['working']} drones have bought, sold or made nothing for a game day or more";
         }
-        // A new company has STALLED_GRACE_DAYS to make its first sale (#715)
-        if ($age >= max(self::STALLED_SALE_HOURS * 3600, self::STALLED_GRACE_DAYS * 86400)
+        // A new company has STALLED_GRACE_DAYS to make its first sale (#715);
+        // none is due while a drone is on its way with goods (#1123)
+        if (($h['hauling'] ?? 0) === 0 && $age >= max(self::STALLED_SALE_HOURS * 3600, self::STALLED_GRACE_DAYS * 86400)
             && ($h['last_sale'] === null || $h['last_sale'] >= self::STALLED_SALE_HOURS)) {
             return $h['last_sale'] === null ? 'it has never sold anything'
                 : ($h['last_sale'] >= self::IDLE_LOOKBACK * 24 ? 'it has sold nothing for ' . self::IDLE_LOOKBACK . ' game days or more'
