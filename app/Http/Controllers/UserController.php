@@ -108,6 +108,8 @@ class UserController extends Controller
                 ->where('company_id', $company->company_id)->value('founded_t'),
                 min(\App\Services\World::gameNow(), (int) ($company->eliminated_at ?? PHP_INT_MAX))),
             'working' => $spacecraft->whereNull('wrecked_at')->count(), 'drones' => $spacecraft->count()];
+        // Growth per drone a day, and sales to its owner's other companies (#1125)
+        $stats['accounts'] = $company->house ? null : \App\Services\CompanyAccounts::of((int) $company->company_id);
         // Code pushes (#553)
         $pushes = \App\Services\CodePush::summary(\Illuminate\Support\Facades\DB::table('companies')
             ->where('company_id', $company->company_id)->first());

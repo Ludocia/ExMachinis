@@ -98,12 +98,24 @@
                         <div class="stat-value">{{ rtrim(rtrim(number_format($stats['dividend_percent'], 1), '0'), '.') }}%</div>
                         <small>set by its code, plus any payouts</small></div>
                 @endif
+                @if(($stats['accounts']['growth_per_drone_day'] ?? null) !== null && ($user->eliminated_at ?? null) === null)
+                    {{-- Net wealth's change with dividends added back, over the drones worked (#1125): inputs bought stay in it as goods aboard --}}
+                    <div class="stat" id="stat-growth"><div class="stat-label">Grew per drone a day</div>
+                        <div class="stat-value {{ $stats['accounts']['growth_per_drone_day'] < 0 ? 'stat-negative' : '' }}">{{ number_format($stats['accounts']['growth_per_drone_day']) }}</div>
+                        <small>its net wealth over the last {{ $stats['accounts']['days'] }} game days, dividends added back</small></div>
+                @endif
                 <div class="stat"><div class="stat-label">Rank at its age</div>
                     <div class="stat-value" id="peer-rank">@if($rank){{ $rank['rank'] }}<small> of {{ $rank['of'] }}{{ ($rank['among'] ?? 'all') === 'startups' ? ' startups' : '' }}</small>@else — @endif</div>
                     @if($rank)<a class="stat-link" href="{{ url('leaderboard') . '?age=' . $rank['age'] . (($rank['among'] ?? 'all') === 'startups' ? '&startups=1' : '') }}">compare</a>@endif</div>
                 <div class="stat"><div class="stat-label">Age</div>
                     <div class="stat-value">{{ number_format($stats['age'], 1) }}<small> game days</small></div></div>
             </div>
+            @php($own = $stats['accounts']['own_sales'] ?? null)
+            @if($own && $own['own'] > 0)
+                {{-- Sales to its owner's other companies count in its profit (#1125) --}}
+                <p class="stat-meta" id="own-sales">{{ rtrim(rtrim(number_format($own['percent'], 1), '0'), '.') }}% of its sales over the last {{ $stats['accounts']['days'] }} game days
+                    ({{ number_format($own['own']) }} of {{ number_format($own['sales']) }} credits) were to its owner's other companies: they count in its profit at the price they were made at.</p>
+            @endif
             <p class="stat-meta">Company {{ $user->user_id }} · released {{ ($user->founded_t ?? null) ? \App\Services\GameDate::at((int) $user->founded_t, false) : \Carbon\Carbon::parse($user->created_at)->format('j M Y') }}</p>
             {{-- The new rules (#637) --}}
             @php($ended = ($user->eliminated_at ?? null) !== null)
