@@ -199,6 +199,14 @@ class CodePush
     public const EFFECT_MIN = 6 * 3600;
 
     /**
+     * Sales on each side below which the span widens, up to EFFECT_MAX_DAYS,
+     * and below which it judges no earnings (#1124: a miner on 5-game-day
+     * sell trips read "174 → 0" mid-flight)
+     */
+    public const EFFECT_MIN_SALES = 3;
+    public const EFFECT_MAX_DAYS = 10;
+
+    /**
      * "This change did X" (#772): a push against the code before it. The
      * same span on each side (up to EFFECT_DAYS game days, and never back
      * past the push before it or the company's founding): its trading net
@@ -211,7 +219,8 @@ class CodePush
         $now ??= (int) World::gameNow();
         $prev = DB::table('code_pushes')->where('company_id', $companyId)->where('game_t', '<', $pushT)->max('game_t');
         $from = max((int) ($prev ?? 0), (int) (DB::table('companies')->where('company_id', $companyId)->value('founded_t') ?? 0));
-        $span = min(self::EFFECT_DAYS * 86400, $now - $pushT, $pushT - $from);
+        $room = min(self::EFFECT_MAX_DAYS * 86400, $now - $pushT, $pushT - $from);
+        $span = min(self::EFFECT_DAYS * 86400, $room);
         if ($span < self::EFFECT_MIN) {
             return ['ready' => false, 'span_days' => 0,
                 'note' => $now - $pushT < self::EFFECT_MIN ? 'too early to tell: it compares at least 6 game hours after the push'
@@ -219,11 +228,19 @@ class CodePush
         }
         $before = self::window($companyId, $pushT - $span, $pushT, $span);
         $after = self::window($companyId, $pushT, $pushT + $span, $span);
+        // Too few sales on a side: a fleet on long trips sells in bursts, so
+        // look further, as far as there is room (#1124)
+        $thin = fn () => min($before['trades'], $after['trades']) < self::EFFECT_MIN_SALES;
+        if ($thin() && $room > $span) {
+            $span = $room;
+            $before = self::window($companyId, $pushT - $span, $pushT, $span);
+            $after = self::window($companyId, $pushT, $pushT + $span, $span);
+        }
         $change = fn ($a, $b) => $a == 0 ? null : (int) round(100 * ($b - $a) / abs($a));
         return ['ready' => true, 'span_days' => round($span / 86400, 2), 'before' => $before, 'after' => $after,
             'net_change_percent' => $change($before['net'], $after['net']),
             'sales_change_percent' => $change($before['sales'], $after['sales']),
-            'verdict' => self::verdict($before, $after)];
+            'thin' => $thin(), 'verdict' => self::verdict($before, $after)];
     }
 
     /** A company's trading and failures a game day over [from, to) */
@@ -232,7 +249,7 @@ class CodePush
         $days = $span / 86400;
         $sold = DB::table('trades as t')->join('agents as a', 'a.agent_id', '=', 't.seller')->where('a.company_id', $companyId)
             ->where('t.game_t', '>=', $from)->where('t.game_t', '<', $to)
-            ->selectRaw('COALESCE(SUM(t.credits), 0) AS c, COALESCE(SUM(t.tax), 0) AS tax')->first();
+            ->selectRaw('COUNT(*) AS n, COALESCE(SUM(t.credits), 0) AS c, COALESCE(SUM(t.tax), 0) AS tax')->first();
         // Equipment it bought (kits, modules, hulls) is invested, not spent, as
         // on its drones table (#879: a kit bought after a push read as a loss)
         $bought = (int) DB::table('trades as t')->join('agents as a', 'a.agent_id', '=', 't.buyer')->where('a.company_id', $companyId)
@@ -244,8 +261,12 @@ class CodePush
               AND e.game_t >= ? AND e.game_t < ?
             JOIN actions AS x ON x.id = e.action AND x.drone = a.agent_id AND x.protocol <> 2
             WHERE a.company_id = ?", [$from, $to, $companyId]);
+        // Equipment shown apart (#1124: a hull bought to copy read as a bad push)
+        $invested = (int) DB::table('trades as t')->join('agents as a', 'a.agent_id', '=', 't.buyer')->where('a.company_id', $companyId)
+            ->where('t.game_t', '>=', $from)->where('t.game_t', '<', $to)
+            ->where('t.resource', '>=', CompanyEarnings::EQUIPMENT_FROM)->sum('t.credits');
         $sales = (int) $sold->c - (int) $sold->tax;
-        return ['net' => (int) round(($sales - $bought) / $days), 'sales' => (int) round($sales / $days),
+        return ['trades' => (int) $sold->n, 'invested' => (int) round($invested / $days), 'net' => (int) round(($sales - $bought) / $days), 'sales' => (int) round($sales / $days),
             'bought' => (int) round($bought / $days), 'actions' => (int) round((int) $acts->tries / $days, 1),
             'failed' => round((int) $acts->failed / $days, 1)];
     }
@@ -254,7 +275,10 @@ class CodePush
     private static function verdict(array $b, array $a): string
     {
         $parts = [];
-        if ($a['net'] !== $b['net']) {
+        // Too few sales to judge earnings by (#1124): say so, not "earns less"
+        if (min($a['trades'], $b['trades']) < self::EFFECT_MIN_SALES) {
+            $parts[] = 'too few sales to judge its earnings yet (' . $b['trades'] . ' before, ' . $a['trades'] . ' after)';
+        } elseif ($a['net'] !== $b['net']) {
             $parts[] = 'it ' . ($a['net'] > $b['net'] ? 'earns more' : 'earns less') . ' from trading (' . number_format($b['net'])
                 . ' → ' . number_format($a['net']) . ' a game day)';
         }

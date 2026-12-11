@@ -125,6 +125,8 @@ class ApiController extends Controller
             'health' => ($company->eliminated_at ?? null) !== null ? null : \App\Services\CompanyHealth::of((int) $company->company_id)
                 // and each working drone: idle hours, last status, hold (#540)
                 + ['drones' => \App\Services\CompanyHealth::drones((int) $company->company_id)],
+            // Growth per drone a day, and sales to its owner's other companies (#1125)
+            'accounts' => $company->house ? null : \App\Services\CompanyAccounts::of((int) $company->company_id),
         ]);
     }
 
