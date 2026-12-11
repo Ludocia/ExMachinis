@@ -56,9 +56,14 @@ class PushEffectTest extends TestCase
         $trade = fn (int $seller, int $buyer, int $credits, int $t) => DB::table('trades')->insert(['resource' => 2011, 'units' => 1,
             'credits' => $credits, 'tax' => 0, 'seller' => $seller, 'buyer' => $buyer, 'location' => 3, 'game_t' => $t]);
         // Before: sold 200, bought 100, failed 4 times; after: sold 1,000, failed none
-        $trade($drone, $other, 200, $push - 3600);
+        // (three sales a side: enough to judge, #1124)
+        foreach ([100, 50, 50] as $i => $c) {
+            $trade($drone, $other, $c, $push - 3600 * ($i + 1));
+        }
         $trade($other, $drone, 100, $push - 7200);
-        $trade($drone, $other, 1000, $push + 3600);
+        foreach ([400, 300, 300] as $i => $c) {
+            $trade($drone, $other, $c, $push + 3600 * ($i + 1));
+        }
         $trade($drone, $other, 5000, $push - 3 * 86400); // outside the span
         // A kit bought after the push is invested, not a trading loss (#879)
         DB::table('trades')->insert(['resource' => \App\Services\Release::KITS['mining'], 'units' => 1, 'credits' => 2000,
@@ -72,6 +77,10 @@ class PushEffectTest extends TestCase
         $this->assertEquals(2, $e['span_days']);
         $this->assertSame([50, 100, 2.0], [$e['before']['net'], $e['before']['sales'], $e['before']['failed']]);
         $this->assertSame([500, 500, 0.0], [$e['after']['net'], $e['after']['sales'], $e['after']['failed']]);
+        // ... the kit shown apart, as invested (#1124), and the sales counted
+        $this->assertSame([0, 1000], [$e['before']['invested'], $e['after']['invested']]);
+        $this->assertSame([3, 3], [$e['before']['trades'], $e['after']['trades']]);
+        $this->assertFalse($e['thin']);
         $this->assertSame(900, $e['net_change_percent']);
         $this->assertStringContainsString('earns more from trading (50 → 500 a game day)', $e['verdict']);
         $this->assertStringContainsString('fails less', $e['verdict']);
@@ -79,6 +88,28 @@ class PushEffectTest extends TestCase
         $this->actingAs($p)->get("/companies/$id")->assertOk()->assertSee('id="last-push-effect"', false)
             ->assertSee('id="push-effects"', false)->assertSee('earns more from trading');
         $this->getJson("/api/v1/companies/$id")->assertJsonPath('pushes.log.0.effect.after.net', 500);
+    }
+
+    /** #1124: with too few sales a side it looks further, and says it can't judge rather than "earns less" */
+    public function testFewSalesWidenTheSpanAndAreNotJudged()
+    {
+        [, $id, $drone, $other] = $this->startup();
+        $now = World::gameNow();
+        $push = $now - 8 * 86400;
+        DB::table('companies')->where('company_id', $id)->update(['founded_t' => $now - 20 * 86400]);
+        DB::table('code_pushes')->insert(['company_id' => $id, 'number' => 1, 'game_t' => $push, 'credits_before' => 1000,
+            'permille' => 0, 'fee' => 0, 'drones' => 1, 'script' => 'x']);
+        $trade = fn (int $credits, int $t) => DB::table('trades')->insert(['resource' => 2011, 'units' => 1,
+            'credits' => $credits, 'tax' => 0, 'seller' => $drone, 'buyer' => $other, 'location' => 3, 'game_t' => $t]);
+        // A long-haul miner: a load sold a game day before the push, the next 5 game days after it
+        $trade(5000, $push - 86400);
+        $trade(5000, $push + 5 * 86400);
+        $e = CodePush::effect($id, $push);
+        $this->assertEquals(8, $e['span_days'], 'widened as far as there is room after the push');
+        $this->assertTrue($e['thin']);
+        $this->assertSame([1, 1], [$e['before']['trades'], $e['after']['trades']]);
+        $this->assertSame('Too few sales to judge its earnings yet (1 before, 1 after)', $e['verdict']);
+        $this->assertStringNotContainsString('earns', str_replace('earnings', '', $e['verdict']));
     }
 
     public function testTooEarlyAndNothingBefore()
